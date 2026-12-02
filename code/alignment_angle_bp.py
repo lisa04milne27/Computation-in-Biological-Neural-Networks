@@ -9,8 +9,8 @@ import math
 
 
 RESULTS = Path(__file__).resolve().parents[1] / "results_4" / "inner_loop" / "200"
-EPISODES = [8]      # Episode files are numbered starting at 1
-LAYERS = [0, 1, 2, 3,4]     # Edit with the layers you want to run (or set to None for all layers)
+EPISODES = range(1, 21)  # Episode files are numbered starting at 1
+LAYERS = [0, 1, 2, 3, 4]  # Edit with the layers you want to run (or set to None for all layers)
 
 
 def compute_cosine_similarity(delta_w_cs: np.ndarray, delta_w_bp: np.ndarray) -> float:
@@ -31,7 +31,7 @@ def compute_cosine_similarity(delta_w_cs: np.ndarray, delta_w_bp: np.ndarray) ->
     return float(np.clip(np.dot(u, v) / (norm_u * norm_v), -1.0, 1.0))
 
 
-def process_episode(episode: int, layers: list[int] | None = None) -> None:
+def process_episode(episode: int, layers: list[int] | None = None) -> dict[int, list[float]]:
     prefix = f"episode_{episode:04d}"
     cs = np.load(RESULTS / f"weight_changes_{prefix}.npy")
     bp = np.load(RESULTS / f"bp_weight_changes_{prefix}.npy")
@@ -55,6 +55,7 @@ def process_episode(episode: int, layers: list[int] | None = None) -> None:
         )
 
     target_layers = range(cs.shape[0]) if layers is None else layers
+    episode_cosines: dict[int, list[float]] = {}
 
     for layer in target_layers:
         if not 0 <= layer < cs.shape[0]:
@@ -84,6 +85,8 @@ def process_episode(episode: int, layers: list[int] | None = None) -> None:
                 f"BP norm={np.linalg.norm(bp_update):.6g})"
             )
 
+        episode_cosines[layer] = cosine_list
+
         # 1. Line plot
         plt.plot([index + 1 for index in index_list], cosine_list, marker=".", markersize=3)
         plt.xlabel("Training image (one-based)")
@@ -95,23 +98,26 @@ def process_episode(episode: int, layers: list[int] | None = None) -> None:
         plt.close()
         print(f"Saved alignment plot to {output_path}")
 
-        # 2. Symmetric histogram
-        limit = max(abs(min(cosine_list)), abs(max(cosine_list)))
-        limit = min(1.0, limit * 1.05) if limit > 0 else 1.0
-        plt.hist(cosine_list, bins=20, range=(-limit, limit), density=True, edgecolor="black")
-        plt.xlim(-limit, limit)
-        plt.axvline(0, color="red", linestyle="--", linewidth=1)
-        plt.xlabel("Cosine of alignment angle")
-        plt.ylabel("Density")
-        plt.title(f"BP alignment angle: episode {episode}, layer {layer}")
-        output_path = RESULTS / f"bp_alignment_episode_{episode:04d}_layer_{layer}_hist.png"
-        plt.savefig(output_path, dpi=200, bbox_inches="tight")
-        plt.close()
+    return episode_cosines
 
 
 def main() -> None:
+    cosine_by_layer: dict[int, list[float]] = {}
     for episode in EPISODES:
-        process_episode(episode, layers=LAYERS)
+        for layer, cosines in process_episode(episode, layers=LAYERS).items():
+            cosine_by_layer.setdefault(layer, []).extend(cosines)
+
+    for layer, cosine_list in cosine_by_layer.items():
+        plt.hist(cosine_list, bins=20, range=(-1, 1), density=True, edgecolor="black")
+        plt.xlim(-1, 1)
+        plt.axvline(0, color="red", linestyle="--", linewidth=1)
+        plt.xlabel("Cosine of alignment angle")
+        plt.ylabel("Density")
+        plt.title(f"BP alignment angle: episodes {min(EPISODES)}–{max(EPISODES)}, layer {layer}")
+        output_path = RESULTS / f"bp_alignment_episodes_{min(EPISODES):04d}-{max(EPISODES):04d}_layer_{layer}_hist.png"
+        plt.savefig(output_path, dpi=200, bbox_inches="tight")
+        plt.close()
+        print(f"Saved combined alignment histogram to {output_path} ({len(cosine_list)} samples)")
 
 
 if __name__ == "__main__":

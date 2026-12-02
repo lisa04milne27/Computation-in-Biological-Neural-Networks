@@ -616,8 +616,8 @@ def jax_runner(index: int, result_subdirectory: str, modelPath: str):
         return
     epochs = 20
 
-    minTrainingDataPerClass = 200
-    maxTrainingDataPerClass = 200
+    minTrainingDataPerClass = 70
+    maxTrainingDataPerClass = 70
     queryDataPerClass = 20
     numberOfTimeSteps = 1
 
@@ -683,16 +683,17 @@ def jax_runner(index: int, result_subdirectory: str, modelPath: str):
         weight_sample_blocksize=3,
         #!!THIS is what you change!
         # step_idx is int32; use its maximum as the "never freeze" threshold.
-        #freeze_after_step=2**31 - 1,
-        freeze_after_step=0,
+        freeze_after_step=2**31 - 1,
+        #freeze_after_step=0,
     )
 
     metalearning_model.train()
 
 
 def main_jax_runner():
-    repo_root = Path(__file__).resolve().parents[2]
-    model_path = repo_root / "results_5" / "Jax_13_chem_DSEF_full_sweep_200" / "1" / "400"
+    code_root = Path(__file__).resolve().parents[1]
+    repo_root = code_root.parent
+    model_path = code_root / "results_4"
     checkpoint = model_path / "meta_learner_model.eqx"
     dataset_path = repo_root / "data" / "emnist"
     if not checkpoint.is_file():
