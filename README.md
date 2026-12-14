@@ -1,20 +1,50 @@
 ﻿# JAX inner loop
 
+## Backpropagation with Adam (added alternative)
+
+```powershell
+python code/main.py --method adam --learning-rate 0.001 --episodes 20 --batch-size 1
+```
+
+This trains all five forward layers using cross-entropy and Adam, without
+chemicals or a complex-synapse checkpoint. Added Adam code is marked in
+`code/metalearners/jax_adam_runner.py` and `code/main.py`.
+Each episode samples five classes with 70 training and 20 query images per
+class, retaining the existing 47 output labels. Weights and Adam state restart
+each episode: these are independent tasks, not cumulative epochs.
+The seed controls task selection, image order, and model initialization.
+Batch size 1 matches the existing per-image update protocol.
+
+Results go to `results_4/adam/70`: settings, query loss and accuracy, an accuracy
+plot, the final episode's `forward_model.eqx`, and actual Adam updates sampled
+every three optimizer steps in per-layer `.npz` arrays. These diagnostic files
+use a separate format from the existing alignment-angle script. Re-running
+overwrites the same result filenames.
+
+Use `python code/main.py --method dsef` for complex synapses. With no arguments,
+`main.py` runs Adam.
+Adam command-line settings apply only to `--method adam`.
+
 Run from the repository root:
 
 ```powershell
 python code/main.py
 ```
 
-The runner loads `results_4/Jax_13_chem_DSEF_full_sweep_200/1/400/meta_learner_model.eqx`, uses EMNIST images in `data/emnist`, and writes run output under `results_4/inner_loop/70`.
+The DSEF runner loads `results_4/Jax_13_chem_DSEF_full_sweep_200/1/400/meta_learner_model.eqx`, uses EMNIST images in `data/emnist`, and writes run output under `results_4/inner_loop/70`.
 
 Install the Python dependencies first (for example, in a virtual environment):
 
 ```powershell
-python -m pip install -r requirements.txt
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe code/main.py
 ```
 
-Then run from the repository root with `python code/main.py`. The model and EMNIST data paths are resolved relative to the repository, so the command also works when launched from another working directory.
+Use the project interpreter shown above to avoid missing dependencies in another
+project's Python environment. Alternatively, activate `.venv` before using
+`python code/main.py`. The model and EMNIST data paths are resolved relative to
+the repository, so the command also works when launched from another working directory.
 
 To save the sampled complex and backpropagation weight updates needed by
 `code/alignment_angle_bp.py`, enable the diagnostics while running training:

@@ -96,7 +96,8 @@ class JAXFeedforwardNN(eqx.Module):
         return full_pre.T
 
     def reset_weights(self, key: jax.random.PRNGKey) -> "JAXFeedforwardNN":
-        keys = jax.random.split(key, 9)
+        # Shared reset fix: five forward and five feedback layers need ten keys.
+        keys = jax.random.split(key, 10)
         new_self = self
 
         # 1. Reset Forward Layers
@@ -131,6 +132,12 @@ class JAXFeedforwardNN(eqx.Module):
         new_self = eqx.tree_at(lambda r: r.feedback4, new_self, _reset_fb(self.feedback4, keys[8]))
         new_self = eqx.tree_at(lambda r: r.feedback5, new_self, _reset_fb(self.feedback5, keys[9]))
 
+        # Shared reset fix: refresh tuples alongside their named layer entries.
+        new_self = eqx.tree_at(
+            lambda r: (r.layers, r.feedback_layers), new_self,
+            (tuple(getattr(new_self, f"forward{i}") for i in range(1, 6)),
+             tuple(getattr(new_self, f"feedback{i}") for i in range(1, 6))),
+        )
         return new_self
     
     def initialise_hidden_state(self, batch_size: int) -> None:

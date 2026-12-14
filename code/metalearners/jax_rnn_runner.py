@@ -616,8 +616,8 @@ def jax_runner(index: int, result_subdirectory: str, modelPath: str):
         return
     epochs = 20
 
-    minTrainingDataPerClass = 70
-    maxTrainingDataPerClass = 70
+    minTrainingDataPerClass = 30
+    maxTrainingDataPerClass = 30
     queryDataPerClass = 20
     numberOfTimeSteps = 1
 
