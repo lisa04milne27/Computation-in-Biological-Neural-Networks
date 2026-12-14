@@ -616,8 +616,8 @@ def jax_runner(index: int, result_subdirectory: str, modelPath: str):
         return
     epochs = 20
 
-    minTrainingDataPerClass = 30
-    maxTrainingDataPerClass = 30
+    minTrainingDataPerClass = 70
+    maxTrainingDataPerClass = 70
     queryDataPerClass = 20
     numberOfTimeSteps = 1
 
@@ -693,7 +693,7 @@ def jax_runner(index: int, result_subdirectory: str, modelPath: str):
 def main_jax_runner():
     code_root = Path(__file__).resolve().parents[1]
     repo_root = code_root.parent
-    model_path = code_root / "results_4"
+    model_path = repo_root / "results_4"
     checkpoint = model_path / "meta_learner_model.eqx"
     dataset_path = repo_root / "data" / "emnist"
     if not checkpoint.is_file():
