@@ -1,6 +1,7 @@
 """Compare sampled complex updates with backprop updates across episodes and layers."""
 
 from pathlib import Path
+import argparse
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -8,8 +9,9 @@ import numpy as np
 import math
 
 
-RESULTS = Path(__file__).resolve().parents[1] / "results_4" / "inner_loop" / "200"
+RESULTS = Path(__file__).resolve().parents[1] / "results_4" / "inner_loop_batch200" / "71"
 EPISODES = range(1, 21)  # Episode files are numbered starting at 1
+SINGLE_EPISODE = None  # Set to an episode number (e.g. 5) for its histograms, or None to combine EPISODES.
 LAYERS = [0, 1, 2, 3, 4]  # Edit with the layers you want to run (or set to None for all layers)
 
 
@@ -43,15 +45,13 @@ def process_episode(episode: int, layers: list[int] | None = None) -> dict[int, 
     if cs.shape != bp.shape:
         raise ValueError(f"Saved array shapes differ: complex={cs.shape}, BP={bp.shape}")
 
-    num_training_images = 200*5
     sample_count = cs.shape[1]
     if sample_count == 0:
         raise ValueError("No saved weight-update samples were found")
-    sample_interval = (num_training_images + sample_count - 1) // sample_count
-    sample_indices = range(0, num_training_images, sample_interval)
+    sample_indices = np.load(RESULTS / f"sample_indices_{prefix}.npy")
     if len(sample_indices) != sample_count:
         raise ValueError(
-            f"Cannot map {sample_count} saved samples to {num_training_images} training images"
+            f"Expected {sample_count} sample indices, got {len(sample_indices)}"
         )
 
     target_layers = range(cs.shape[0]) if layers is None else layers
@@ -65,8 +65,6 @@ def process_episode(episode: int, layers: list[int] | None = None) -> dict[int, 
                 f"Layer {layer} shapes differ: complex={cs_shapes[layer]}, BP={bp_shapes[layer]}"
             )
 
-        index_list = []
-        angle_list = []
         cosine_list = []
         rows, cols = map(int, cs_shapes[layer])
 
@@ -75,8 +73,6 @@ def process_episode(episode: int, layers: list[int] | None = None) -> dict[int, 
             bp_update = bp[layer, slot, :rows, :cols]
             cosine = compute_cosine_similarity(cs_update, bp_update)
             angle = math.degrees(math.acos(cosine))
-            angle_list.append(angle)
-            index_list.append(image_index)
             cosine_list.append(cosine)
             print(
                 f"Episode {episode}, layer {layer}, training image {image_index + 1} (zero-based index {image_index}): "
@@ -87,25 +83,39 @@ def process_episode(episode: int, layers: list[int] | None = None) -> dict[int, 
 
         episode_cosines[layer] = cosine_list
 
-        # 1. Line plot
-        plt.plot([index + 1 for index in index_list], cosine_list, marker=".", markersize=3)
-        plt.xlabel("Training image (one-based)")
-        plt.ylabel("Cosine of Alignment angle")
+        plt.hist(cosine_list, bins=20, range=(-1, 1), edgecolor="black")
+        plt.xlim(-1, 1)
+        plt.axvline(0, color="red", linestyle="--", linewidth=1)
+        plt.xlabel("Cosine of alignment angle")
+        plt.ylabel("Number of training images")
         plt.title(f"BP alignment angle: episode {episode}, layer {layer}")
         plt.grid(True, alpha=0.3)
-        output_path = RESULTS / f"bp_alignment_episode_{episode:04d}_layer_{layer}.png"
+        output_path = RESULTS / f"bp_alignment_episode_{episode:04d}_layer_{layer}_hist.png"
         plt.savefig(output_path, dpi=200, bbox_inches="tight")
         plt.close()
-        print(f"Saved alignment plot to {output_path}")
+        print(f"Saved alignment histogram to {output_path} ({len(cosine_list)} samples)")
 
     return episode_cosines
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--episode", type=int, default=SINGLE_EPISODE,
+        help="Plot all layers for this episode only; otherwise combine EPISODES.",
+    )
+    args = parser.parse_args()
+    if args.episode is not None and args.episode < 1:
+        parser.error("--episode must be at least 1")
+    episodes = EPISODES if args.episode is None else [args.episode]
+    layers = LAYERS if args.episode is None else None
     cosine_by_layer: dict[int, list[float]] = {}
-    for episode in EPISODES:
-        for layer, cosines in process_episode(episode, layers=LAYERS).items():
+    for episode in episodes:
+        for layer, cosines in process_episode(episode, layers=layers).items():
             cosine_by_layer.setdefault(layer, []).extend(cosines)
+
+    if args.episode is not None:
+        return
 
     for layer, cosine_list in cosine_by_layer.items():
         plt.hist(cosine_list, bins=20, range=(-1, 1), density=True, edgecolor="black")
@@ -114,10 +124,11 @@ def main() -> None:
         plt.xlabel("Cosine of alignment angle")
         plt.ylabel("Density")
         plt.title(f"BP alignment angle: episodes {min(EPISODES)}–{max(EPISODES)}, layer {layer}")
-        output_path = RESULTS / f"bp_alignment_episodes_{min(EPISODES):04d}-{max(EPISODES):04d}_layer_{layer}_hist.png"
+        filename = f"bp_alignment_episodes_{min(episodes):04d}-{max(episodes):04d}_layer_{layer}_hist.png"
+        output_path = RESULTS / filename
         plt.savefig(output_path, dpi=200, bbox_inches="tight")
         plt.close()
-        print(f"Saved combined alignment histogram to {output_path} ({len(cosine_list)} samples)")
+        print(f"Saved alignment histogram to {output_path} ({len(cosine_list)} samples)")
 
 
 if __name__ == "__main__":

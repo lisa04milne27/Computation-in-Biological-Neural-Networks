@@ -8,6 +8,7 @@ def main():
     parser.add_argument("--learning-rate", type=float, default=0.001)
     parser.add_argument("--episodes", type=int, default=20)
     parser.add_argument("--batch-size", type=int, default=1)
+    parser.add_argument("--bp-batch-size", type=int, default=200)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
     if args.method == "adam":
@@ -17,7 +18,7 @@ def main():
     else:
         from metalearners.jax_rnn_runner import main_jax_runner
 
-        main_jax_runner()
+        main_jax_runner(bp_batch_size=args.bp_batch_size, episodes=args.episodes)
 
 if __name__ == "__main__":
     main()

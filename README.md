@@ -1,5 +1,22 @@
 ﻿# JAX inner loop
 
+Complex-synapse alignment against a 200-image mean gradient:
+
+```powershell
+.\.venv\Scripts\python.exe code/main.py --method dsef --bp-batch-size 200 --episodes 20
+.\.venv\Scripts\python.exe code/alignment_angle_bp.py
+```
+
+All five layers and their chemicals keep updating throughout each episode.
+Each sampled complex-synapse update is compared with the negative gradient of
+mean cross-entropy on the first 200 training images, evaluated at the same
+current weights before the update. Reference images stay fixed within an episode;
+weights and gradients change during learning. This uses a mini-batch gradient,
+not the full dataset gradient. Results and histograms go to
+`results_4/inner_loop_batch200/70`. Regenerate diagnostics before plotting:
+new runs save the actual sample indices alongside the updates.
+`--bp-batch-size` controls this reference; `--batch-size` controls Adam only.
+
 ## Backpropagation with Adam (added alternative)
 
 ```powershell
@@ -22,8 +39,9 @@ use a separate format from the existing alignment-angle script. Re-running
 overwrites the same result filenames.
 
 Use `python code/main.py --method dsef` for complex synapses. With no arguments,
-`main.py` runs Adam.
-Adam command-line settings apply only to `--method adam`.
+`main.py` runs DSEF.
+`--learning-rate`, `--batch-size`, and `--seed` apply to `--method adam`.
+`--episodes` applies to both methods.
 
 Run from the repository root:
 
@@ -31,7 +49,7 @@ Run from the repository root:
 python code/main.py
 ```
 
-The DSEF runner loads `results_4/Jax_13_chem_DSEF_full_sweep_200/1/400/meta_learner_model.eqx`, uses EMNIST images in `data/emnist`, and writes run output under `results_4/inner_loop/70`.
+The DSEF runner loads `results_4/meta_learner_model.eqx`, uses EMNIST images in `data/emnist`, and writes run output under `results_4/inner_loop_batch200/70`.
 
 Install the Python dependencies first (for example, in a virtual environment):
 
@@ -55,7 +73,7 @@ python code/main.py
 ```
 
 This writes `weight_changes_episode_XXXX.npy` and `bp_weight_changes_episode_XXXX.npy`
-plus layer-shape metadata under `results_4/inner_loop/70`. These snapshot files
+plus layer-shape metadata under `results_4/inner_loop_batch200/70`. These snapshot files
 are large. Then run `python code/alignment_angle_bp.py` to create the alignment
 plot for the episode and layer selected near the top of that script.
 

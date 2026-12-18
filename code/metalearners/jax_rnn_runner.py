@@ -108,6 +108,50 @@ def compute_bp_delta_w(rnn, x_image, y_label, learning_rate: float = 0.01):
     return tuple(-learning_rate * layer.weight.T for layer in forward_layers)
 
 
+def compute_av_bp_delta_w(rnn, x_image_list, y_label_list, learning_rate: float = 0.01):
+    """
+    Computes the average weight change matrices Delta W across a batch/list of
+    images and labels (e.g., 200 images) that standard Backpropagation would prescribe.
+
+    Returns:
+        A tuple of 5 JAX arrays with shapes matching (in_features, out_features)
+        for forward1..forward5.
+    """
+    num_classes = rnn.forward5.out_features
+
+    # Ensure all labels in the batch are one-hot encoded: shape (N, num_classes)
+    if y_label_list.ndim > 1 and y_label_list.shape[-1] == num_classes:
+        y_one_hot = y_label_list
+    else:
+        y_one_hot = jax.nn.one_hot(y_label_list, num_classes=num_classes)
+
+
+    def single_image_loss(model, x_img, y_target):
+        y_pred = model(x_img, None, None)[0]
+        return jnp.sum(optax.safe_softmax_cross_entropy(y_pred, y_target))
+
+    def batch_mean_loss_fn(model):
+        # Vectorize single_image_loss across all images in x_image_list and average
+        per_image_losses = jax.vmap(single_image_loss, in_axes=(None, 0, 0))(
+            model, x_image_list, y_one_hot
+        )
+        return jnp.mean(per_image_losses)
+
+    # Differentiate the mean loss directly (by linearity, grad(mean(L)) == mean(grad(L)))
+    grads = eqx.filter_grad(batch_mean_loss_fn)(rnn)
+
+    forward_layers = (
+        grads.forward1,
+        grads.forward2,
+        grads.forward3,
+        grads.forward4,
+        grads.forward5,
+    )
+
+    # Saved matrices use (input, output), matching the chemical update history.
+    return tuple(-learning_rate * layer.weight.T for layer in forward_layers)
+
+
 class JaxMetaLearnerRNN:
 
     def __init__(
@@ -122,10 +166,18 @@ class JaxMetaLearnerRNN:
         tracked_input_synapse: int = 8,
         weight_sample_blocksize: int = 3,
         bp_learning_rate: float = 0.01,
-        freeze_after_step: int = 50,
+        freeze_after_step: int= None, #Optional[int] = None,
+        bp_batch_size: int = 200,
+        random_first_4layer_weights: bool = True,
     ):
         self.jaxMetaLearnerOptions = jaxMetaLearnerOptions
         self.freeze_after_step = freeze_after_step
+        # CONTROL EXPERIMENT: replace DSEF updates in the first four layers with
+        # fresh random updates whose Frobenius norm matches each DSEF weight change.
+        self.random_first_4layer_weights = random_first_4layer_weights
+        if bp_batch_size <= 0:
+            raise ValueError("bp_batch_size must be positive")
+        self.bp_batch_size = bp_batch_size
         key1, key2 = jax.random.split(key)
         self.key1 = key1
         self.key2 = key2
@@ -181,11 +233,15 @@ class JaxMetaLearnerRNN:
             with open(self.result_directory + "/arguments.txt", "w") as f:
                 f.writelines(str(self.jaxMetaLearnerOptions))
                 f.writelines(str(modelOptions))
+                f.write(f"\nbp_batch_size: {self.bp_batch_size}\n")
+                f.write("bp_reference: first training images, gradient at current pre-update weights\n")
+                f.write(f"freeze_after_step: {self.freeze_after_step}\n")
             self.accuracy_by_episode_path = os.path.join(self.result_directory, "accuracy_by_episode.txt")
             with open(self.accuracy_by_episode_path, "w", encoding="utf-8") as f:
                 f.write("episode\taccuracy\n")
             self.average_window = 10
             self.plot = Plot(self.result_directory, self.average_window)
+
 
     @staticmethod
     def make_sample_list(numtrainingimages, blocksize):
@@ -213,7 +269,7 @@ class JaxMetaLearnerRNN:
         self.synaptic_weights = tuple(self.synaptic_weights)
 
     def inner_loop_per_image(self, carry, input):
-        synaptic_weights, parameters, rnn, hidden_state, metaOptimizer, step_idx, sample_slot = carry
+        synaptic_weights, parameters, rnn, hidden_state, metaOptimizer, step_idx, sample_slot, x_ref_batch, y_ref_batch = carry
         x, labels = input
 
         labels = jax.nn.one_hot(labels, num_classes=self.jaxMetaLearnerOptions.output_size)
@@ -232,9 +288,32 @@ class JaxMetaLearnerRNN:
         computed_parameters = tuple(res[0] for res in results)
         computed_synaptic_weights = tuple(res[1] for res in results)
 
+        # CONTROL EXPERIMENT: independently randomise the update direction at
+        # every training step, preserving the DSEF update norm for layers 0–3.
+        if self.random_first_4layer_weights:
+            random_keys = jax.random.split(jax.random.fold_in(self.key2, step_idx), 4)
+
+            def random_update_with_matched_norm(old_parameter, dsef_parameter, key):
+                dsef_delta = dsef_parameter.weight - old_parameter.weight
+                random_direction = jax.random.normal(key, dsef_delta.shape, dtype=dsef_delta.dtype)
+                random_norm = jnp.linalg.norm(random_direction)
+                dsef_norm = jnp.linalg.norm(dsef_delta)
+                random_delta = random_direction * (dsef_norm / jnp.maximum(random_norm, 1e-12))
+                return eqx.tree_at(
+                    lambda parameter: parameter.weight,
+                    old_parameter,
+                    old_parameter.weight + random_delta,
+                )
+
+            computed_parameters = tuple(
+                random_update_with_matched_norm(parameters[index], computed_parameters[index], random_keys[index])
+                if index < 4 else computed_parameters[index]
+                for index in range(len(computed_parameters))
+            )
+
         # --- FREEZING LOGIC ---
         # Freeze early layers (all except final readout layer) once `freeze_after_step` images are processed
-        should_freeze = step_idx >= self.freeze_after_step
+        should_freeze = False if self.freeze_after_step is None else step_idx >= self.freeze_after_step
 
         def apply_freeze(old_tuple, new_tuple):
             frozen_prefix = jax.lax.cond(
@@ -246,7 +325,18 @@ class JaxMetaLearnerRNN:
 
         new_parameters = apply_freeze(parameters, computed_parameters)
         new_synaptic_weights = apply_freeze(synaptic_weights, computed_synaptic_weights)
-        # ----------------------
+        
+        #-----------------------------------------
+
+        
+        # -----Random weights update logic---------
+        
+
+
+
+
+
+        #------------------------
 
         num_layers = len(new_parameters)
 
@@ -271,7 +361,9 @@ class JaxMetaLearnerRNN:
         )
         sampled_bp_weight_changes = jax.lax.cond(
             is_sample_step,
-            lambda: compute_bp_delta_w(rnn, x, labels, learning_rate=self.bp_learning_rate),
+            lambda: compute_av_bp_delta_w(
+                rnn, x_ref_batch, y_ref_batch, learning_rate=self.bp_learning_rate
+            ),
             lambda: tuple(jnp.zeros_like(parameter.weight.T) for parameter in parameters),
         )
         sample_slot = sample_slot + is_sample_step.astype(jnp.int32)
@@ -283,6 +375,8 @@ class JaxMetaLearnerRNN:
             metaOptimizer,
             step_idx + 1,
             sample_slot,
+            x_ref_batch,
+            y_ref_batch,
         )
         return new_carry, (
             y,
@@ -311,7 +405,13 @@ class JaxMetaLearnerRNN:
         step_idx_init = jnp.array(0, dtype=jnp.int32)
         sample_slot_init = jnp.array(0, dtype=jnp.int32)
 
-        (new_synaptic_weights, new_parameters, new_rnn, hidden_state, metaOptimizer, _, _), (
+        # Fixed reference images; gradients are recomputed at current pre-update weights.
+        if x.shape[0] < self.bp_batch_size:
+            raise ValueError("Episode has fewer images than bp_batch_size")
+        x_ref_batch = x[:self.bp_batch_size]
+        y_ref_batch = label[:self.bp_batch_size]
+
+        (new_synaptic_weights, new_parameters, new_rnn, hidden_state, metaOptimizer, _, _,_,_), (
             y,
             tracked_chemicals,
             scaler_error,
@@ -320,7 +420,7 @@ class JaxMetaLearnerRNN:
             bp_weight_history,
         ) = jax.lax.scan(
             self.inner_loop_per_image,
-            (synaptic_weights, parameters, rnn, None, metaOptimizer, step_idx_init, sample_slot_init),
+            (synaptic_weights, parameters, rnn, None, metaOptimizer, step_idx_init, sample_slot_init, x_ref_batch, y_ref_batch),
             (x, label),
         )
 
@@ -366,7 +466,7 @@ class JaxMetaLearnerRNN:
             synaptic_weights,
             rnn_layers,
             rnn,
-            metaOptimizer,
+            metaOptimizer
         )
 
         (new_synaptic_weights, new_parameters, new_rnn, _), (
@@ -485,6 +585,13 @@ class JaxMetaLearnerRNN:
                 if SAVE_WEIGHT_DIAGNOSTICS:
                     save_weight_diagnostics(
                         self.result_directory, eps + 1, weight_changes, bp_weight_changes
+                    )
+                    save_npy(
+                        os.path.join(self.result_directory, f"sample_indices_episode_{eps + 1:04d}.npy"),
+                        np.asarray(self.make_sample_list(
+                            int(x_trn.size // self.jaxMetaLearnerOptions.input_size),
+                            self.weight_sample_blocksize,
+                        ), dtype=np.int32),
                     )
             self.weight_changes = tuple(layer_history[0] for layer_history in weight_changes)
 
@@ -607,17 +714,16 @@ class JaxMetaLearnerRNN:
         plt.close(fig)
 
 
-def jax_runner(index: int, result_subdirectory: str, modelPath: str):
+def jax_runner(index: int, result_subdirectory: str, modelPath: str, bp_batch_size: int = 200, epochs: int = 20):
     key = jax.random.PRNGKey(42)
 
     # -- load data
     training_data = [20, 30, 40, 50, 80, 150, 200, 225, 375]
     if index >= len(training_data):
         return
-    epochs = 20
 
-    minTrainingDataPerClass = 70
-    maxTrainingDataPerClass = 70
+    minTrainingDataPerClass = 71
+    maxTrainingDataPerClass = 71
     queryDataPerClass = 20
     numberOfTimeSteps = 1
 
@@ -681,16 +787,14 @@ def jax_runner(index: int, result_subdirectory: str, modelPath: str):
         numberOfChemicals=13,
         metaTrainingDataset=metatrain_dataset,
         weight_sample_blocksize=3,
-        #!!THIS is what you change!
-        # step_idx is int32; use its maximum as the "never freeze" threshold.
-        freeze_after_step=2**31 - 1,
-        #freeze_after_step=0,
+        freeze_after_step=None, #None
+        bp_batch_size=bp_batch_size,
     )
 
     metalearning_model.train()
 
 
-def main_jax_runner():
+def main_jax_runner(bp_batch_size: int = 200, episodes: int = 20):
     code_root = Path(__file__).resolve().parents[1]
     repo_root = code_root.parent
     model_path = repo_root / "results_4"
@@ -702,6 +806,8 @@ def main_jax_runner():
         raise FileNotFoundError(f"EMNIST dataset directory is missing or empty: {dataset_path}")
     jax_runner(
         index=0,
-        result_subdirectory="inner_loop",
+        result_subdirectory=f"inner_loop_batch{bp_batch_size}",
+        bp_batch_size=bp_batch_size,
+        epochs=episodes,
         modelPath=str(model_path),
     )
