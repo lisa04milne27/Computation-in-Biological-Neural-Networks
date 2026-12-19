@@ -353,6 +353,7 @@ class JaxMetaLearnerRNN:
         rnn,
         x_trn,
         y_trn,
+        trn_mask,
         x_qry,
         y_qry,
     ):
@@ -372,11 +373,31 @@ class JaxMetaLearnerRNN:
             jnp.array(0, dtype=jnp.int32),
         )
 
-        (new_synaptic_weights, new_parameters, new_rnn, _, _), (y, current_hidden_state) = jax.lax.scan(
-            checkpointed_inner_loop,
-            carry_init,
-            (x_trn, y_trn),
-        )
+        if self.jaxMetaLearnerOptions.dataset_name == "ADDBERNOULLI":
+            new_carry, (y, current_hidden_state) = jax.lax.scan(
+                checkpointed_inner_loop,
+                carry_init,
+                (x_trn, y_trn),
+            )
+        else:
+            def masked_inner_loop(carry, inputs):
+                x, label, is_valid = inputs
+
+                def update(carry):
+                    new_carry, _ = checkpointed_inner_loop(carry, (x, label))
+                    return new_carry
+
+                carry = jax.lax.cond(is_valid, update, lambda carry: carry, carry)
+                return carry, None
+
+            new_carry, _ = jax.lax.scan(
+                masked_inner_loop,
+                carry_init,
+                (x_trn, y_trn, trn_mask),
+            )
+            current_hidden_state = new_carry[2].initialise_hidden_state(batch_size=1)
+
+        new_synaptic_weights, new_parameters, new_rnn, _, _ = new_carry
 
         qry_predictions = self.full_inner_loop_no_update(
             (x_qry, self.jaxMetaLearnerOptions.number_of_time_steps, new_rnn, current_hidden_state)
@@ -418,6 +439,7 @@ class JaxMetaLearnerRNN:
         rnn,
         x_trn,
         y_trn,
+        trn_mask,
         x_qry,
         y_qry,
         opt_state,
@@ -433,6 +455,7 @@ class JaxMetaLearnerRNN:
                     0,                      # rnn (Batched)
                     0,                      # x_trn (Batched)
                     0,                      # y_trn (Batched)
+                    0,                      # trn_mask (Batched)
                     0,                      # x_qry (Batched)
                     0,                      # y_qry (Batched)
                 )
@@ -444,6 +467,7 @@ class JaxMetaLearnerRNN:
                 rnn, 
                 x_trn, 
                 y_trn, 
+                trn_mask,
                 x_qry, 
                 y_qry
             )
@@ -454,12 +478,12 @@ class JaxMetaLearnerRNN:
             rng, key = jax.random.split(self.key3)
             v = sample_v(self.jaxMetaLearnerOptions.sofo_samples, dynamic_model, key, identity_sampling=self.jaxMetaLearnerOptions.sofo_identity_sampling)
 
-            def single_task_sofo_geometry(act_params, stat_model, syn_weights, rnn_instance, x_trn_batch, y_trn_batch, x_qry_batch, y_qry_batch):
+            def single_task_sofo_geometry(act_params, stat_model, syn_weights, rnn_instance, x_trn_batch, y_trn_batch, trn_mask_batch, x_qry_batch, y_qry_batch):
                 def f_active(active_params):
                     d_model = active_params
                     return self.compute_meta_loss(
                         d_model, stat_model, syn_weights, rnn_instance, 
-                        x_trn_batch, y_trn_batch, x_qry_batch, y_qry_batch
+                        x_trn_batch, y_trn_batch, trn_mask_batch, x_qry_batch, y_qry_batch
                     )
 
                 one_hot_targets = jax.nn.one_hot(y_qry_batch.flatten(), num_classes=self.jaxMetaLearnerOptions.output_size)
@@ -488,6 +512,7 @@ class JaxMetaLearnerRNN:
                     0,  # rnn (Batched)
                     0,  # x_trn (Batched)
                     0,  # y_trn (Batched)
+                    0,  # trn_mask (Batched)
                     0,  # x_qry (Batched)
                     0,  # y_qry (Batched)
                 )
@@ -499,6 +524,7 @@ class JaxMetaLearnerRNN:
                 rnn,
                 x_trn,
                 y_trn,
+                trn_mask,
                 x_qry,
                 y_qry
             )
@@ -513,13 +539,13 @@ class JaxMetaLearnerRNN:
             vggv_vg = (u / damped_s) @ (u.T @ vg)
             grads = jax.tree.map(lambda vs: jnp.dot(jnp.moveaxis(vs,0,-1), vggv_vg), v)
         elif self.jaxMetaLearnerOptions.optimizer_mode == JaxOptimizerModeEnum.RTRL:
-            def single_task_rtrl_geometry(act_params, stat_model, syn_weights, rnn_instance, x_trn_batch, y_trn_batch, x_qry_batch, y_qry_batch):
+            def single_task_rtrl_geometry(act_params, stat_model, syn_weights, rnn_instance, x_trn_batch, y_trn_batch, trn_mask_batch, x_qry_batch, y_qry_batch):
                 
                 def f_forward(active_params):
                     d_model = active_params
                     avg_loss, acc = self.compute_meta_loss(
                         d_model, stat_model, syn_weights, rnn_instance, 
-                        x_trn_batch, y_trn_batch, x_qry_batch, y_qry_batch
+                        x_trn_batch, y_trn_batch, trn_mask_batch, x_qry_batch, y_qry_batch
                     )
                     return avg_loss, (avg_loss, acc)
 
@@ -537,6 +563,7 @@ class JaxMetaLearnerRNN:
                     0,     # rnn (Batched)
                     0,     # x_trn (Batched)
                     0,     # y_trn (Batched)
+                    0,     # trn_mask (Batched)
                     0,     # x_qry (Batched)
                     0,     # y_qry (Batched)
                 )
@@ -549,6 +576,7 @@ class JaxMetaLearnerRNN:
                 rnn,
                 x_trn,
                 y_trn,
+                trn_mask,
                 x_qry,
                 y_qry
             )
@@ -608,6 +636,29 @@ class JaxMetaLearnerRNN:
             x_qry = jnp.array(x_qry)
             y_qry = jnp.array(y_qry)
 
+            # Keep the EMNIST training-example axis fixed for JIT compilation.
+            # DataProcess samples fewer than maxTrainingDataPerClass examples
+            # per class, so this is an upper bound rather than truncation.
+            if self.jaxMetaLearnerOptions.dataset_name not in (
+                "ADDBERNOULLI", "IMDB", "IMDB_WORD2VEC"
+            ):
+                max_train_len = (
+                    self.jaxMetaLearnerOptions.numberOfClasses
+                    * self.jaxMetaLearnerOptions.maxTrainingDataPerClass
+                )
+                actual_train_len = x_trn.shape[1]
+                if actual_train_len > max_train_len:
+                    raise ValueError(
+                        f"Training set length {actual_train_len} exceeds configured padding limit {max_train_len}."
+                    )
+                pad_len = max_train_len - actual_train_len
+                x_trn = jnp.pad(x_trn, ((0, 0), (0, pad_len), (0, 0)))
+                y_trn = jnp.pad(y_trn, ((0, 0), (0, pad_len), (0, 0)))
+                trn_mask = jnp.arange(max_train_len)[None, :] < actual_train_len
+                trn_mask = jnp.broadcast_to(trn_mask, x_trn.shape[:2])
+            else:
+                trn_mask = jnp.ones(x_trn.shape[:2], dtype=jnp.bool_)
+
             # -- weight initialization --
             def full_rnns_setup(rnn, key):
                 rnn = rnn.reset_weights(key)
@@ -654,6 +705,7 @@ class JaxMetaLearnerRNN:
                 self.rnns,
                 x_trn,
                 y_trn,
+                trn_mask,
                 x_qry,
                 y_qry,
                 self.opt_state,
