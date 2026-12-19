@@ -846,7 +846,7 @@ def main_jax_rnn_meta_learner():
         number_of_time_steps=numberOfTimeSteps,
         #load_model=continue_training,
         #load_model=None,
-        load_model=current_dir + "/results_4/Jax_rnn_fixed_28/20260603-160027",
+        load_model=current_dir + "results_4/Jax_13_chem_DSEF_full_sweep_200/1/400",
         load_optimizer=False,
         dont_load_z_y=False,
         #I changed this to DSEF from DFA
