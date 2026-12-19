@@ -810,7 +810,7 @@ def main_jax_rnn_meta_learner():
         z_vector=zVectorEnum.default,
         operator=operatorEnum.mode_9,
     )
-            
+    print("hello")        
     # device = "cpu"
     current_dir = os.getcwd()
     continue_training = (
