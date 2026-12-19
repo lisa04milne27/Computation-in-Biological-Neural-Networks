@@ -803,7 +803,7 @@ def main_jax_rnn_meta_learner():
     modelOptions = None
     modelOptions = fastRnnOptions(
         nonLinear=JaxActivationNonLinearEnum.tanh,
-        update_rules=[0, 1, 2, 4, 9, 12],  # 4
+        update_rules=[0, 1, 2, 3, 4, 9, 12],  # 4
         minSlowTau=int(tau_min),
         maxSlowTau=int(tau_max),
         y_vector=yVectorEnum.none,
