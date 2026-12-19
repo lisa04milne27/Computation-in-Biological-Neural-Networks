@@ -814,7 +814,7 @@ def main_jax_rnn_meta_learner():
     # device = "cpu"
     current_dir = os.getcwd()
     continue_training = (
-        current_dir + "/results_4/Jax_rnn_fixed_28/20261119" #"/results_4/mode_9_scalar_converted_13_chems"
+        current_dir + "/results_4/Jax_13_chem_DSEF_full_sweep_200/1/400" #/results_4/mode_9_scalar_converted_13_chems"
         #+ "/results_4/jax_rnn_fixed_7/20260525-021101"
         #+ "/results_4/jax_rnn_fixed_7/20260525-021204"
         #current_dir + "/results_4/mode_9_rand_converted"
