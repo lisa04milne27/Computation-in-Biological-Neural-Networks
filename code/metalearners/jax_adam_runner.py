@@ -56,12 +56,15 @@ def with_forward_layers(model, layers):
     )
 
 
-def run_adam(learning_rate=0.001, episodes=20, batch_size=1, seed=42):
+def run_adam(learning_rate=0.001, episodes=20, batch_size=1, seed=42, freeze_layers=()):
     """ADDED: episodic Adam baseline; no chemicals or meta-checkpoint required."""
     if not np.isfinite(learning_rate) or learning_rate <= 0:
         raise ValueError("learning_rate must be finite and positive")
     if episodes <= 0 or batch_size <= 0:
         raise ValueError("episodes and batch_size must be positive")
+    freeze_layers = tuple(sorted(set(freeze_layers)))
+    if any(layer < 1 or layer > 5 for layer in freeze_layers):
+        raise ValueError("freeze_layers must contain layer numbers from 1 to 5")
     random.seed(seed)
     np.random.seed(seed)
     key = jax.random.PRNGKey(seed)
@@ -72,7 +75,8 @@ def run_adam(learning_rate=0.001, episodes=20, batch_size=1, seed=42):
     settings = dict(method="adam", learning_rate=learning_rate, episodes=episodes,
                     batch_size=batch_size, seed=seed, classes_per_episode=5,
                     training_per_class=30, query_per_class=20, output_size=47,
-                    reset_each_episode=True, weight_sample_blocksize=3)
+                    reset_each_episode=True, weight_sample_blocksize=3,
+                    freeze_layers=list(freeze_layers))
     (result_dir / "arguments.json").write_text(json.dumps(settings, indent=2))
     optimizer = optax.adam(learning_rate)
     train_step = make_train_step(optimizer)
@@ -88,6 +92,7 @@ def run_adam(learning_rate=0.001, episodes=20, batch_size=1, seed=42):
                                     activation=JaxActivationNonLinearEnum.softplus)
             layers = model.layers
             state = optimizer.init(eqx.filter(layers, eqx.is_inexact_array))
+            trainable = tuple(i not in freeze_layers for i in range(1, 6))
             # ADDED: save actual Adam updates, in (input, output) orientation.
             # These are Adam steps, not the hypothetical SGD diagnostic in DSEF.
             history = [[] for _ in layers]
@@ -96,6 +101,9 @@ def run_adam(learning_rate=0.001, episodes=20, batch_size=1, seed=42):
                 layers, state, _ = train_step(
                     layers, state, x[start:start + batch_size], y[start:start + batch_size]
                 )
+                # Frozen layers retain their parameters and do not accumulate Adam moments.
+                layers = tuple(new if is_trainable else old
+                               for old, new, is_trainable in zip(old_layers, layers, trainable))
                 if step % 3 == 0:
                     for values, old, new in zip(history, old_layers, layers):
                         values.append(np.asarray((new.weight - old.weight).T))

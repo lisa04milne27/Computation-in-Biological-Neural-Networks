@@ -167,11 +167,16 @@ class JaxMetaLearnerRNN:
         weight_sample_blocksize: int = 3,
         bp_learning_rate: float = 0.01,
         freeze_after_step: int= None, #Optional[int] = None,
+        #freeze_after_step: int=0,
         bp_batch_size: int = 200,
-        random_first_4layer_weights: bool = True,
+        random_first_4layer_weights: bool = False,
+        freeze_layers=(2,3,4),
     ):
         self.jaxMetaLearnerOptions = jaxMetaLearnerOptions
         self.freeze_after_step = freeze_after_step
+        self.freeze_layers = tuple(sorted(set(freeze_layers)))
+        if any(layer < 1 or layer > 5 for layer in self.freeze_layers):
+            raise ValueError("freeze_layers must contain layer numbers from 1 to 5")
         # CONTROL EXPERIMENT: replace DSEF updates in the first four layers with
         # fresh random updates whose Frobenius norm matches each DSEF weight change.
         self.random_first_4layer_weights = random_first_4layer_weights
@@ -236,6 +241,7 @@ class JaxMetaLearnerRNN:
                 f.write(f"\nbp_batch_size: {self.bp_batch_size}\n")
                 f.write("bp_reference: first training images, gradient at current pre-update weights\n")
                 f.write(f"freeze_after_step: {self.freeze_after_step}\n")
+                f.write(f"freeze_layers: {list(self.freeze_layers)}\n")
             self.accuracy_by_episode_path = os.path.join(self.result_directory, "accuracy_by_episode.txt")
             with open(self.accuracy_by_episode_path, "w", encoding="utf-8") as f:
                 f.write("episode\taccuracy\n")
@@ -312,19 +318,14 @@ class JaxMetaLearnerRNN:
             )
 
         # --- FREEZING LOGIC ---
-        # Freeze early layers (all except final readout layer) once `freeze_after_step` images are processed
+        # Apply the legacy freeze-after-step behavior and the selected layer freezes.
         should_freeze = False if self.freeze_after_step is None else step_idx >= self.freeze_after_step
-
-        def apply_freeze(old_tuple, new_tuple):
-            frozen_prefix = jax.lax.cond(
-                should_freeze,
-                lambda: old_tuple[:-1],
-                lambda: new_tuple[:-1],
-            )
-            return frozen_prefix + (new_tuple[-1],)
-
-        new_parameters = apply_freeze(parameters, computed_parameters)
-        new_synaptic_weights = apply_freeze(synaptic_weights, computed_synaptic_weights)
+        freeze_mask = tuple(should_freeze and i < 4 or (i + 1) in self.freeze_layers
+                            for i in range(len(parameters)))
+        new_parameters = tuple(old if frozen else new for old, new, frozen in
+                               zip(parameters, computed_parameters, freeze_mask))
+        new_synaptic_weights = tuple(old if frozen else new for old, new, frozen in
+                                     zip(synaptic_weights, computed_synaptic_weights, freeze_mask))
         
         #-----------------------------------------
 
@@ -714,7 +715,7 @@ class JaxMetaLearnerRNN:
         plt.close(fig)
 
 
-def jax_runner(index: int, result_subdirectory: str, modelPath: str, bp_batch_size: int = 200, epochs: int = 20):
+def jax_runner(index: int, result_subdirectory: str, modelPath: str, bp_batch_size: int = 200, epochs: int = 20, freeze_layers=(2, 3, 4)):
     key = jax.random.PRNGKey(42)
 
     # -- load data
@@ -787,14 +788,15 @@ def jax_runner(index: int, result_subdirectory: str, modelPath: str, bp_batch_si
         numberOfChemicals=13,
         metaTrainingDataset=metatrain_dataset,
         weight_sample_blocksize=3,
-        freeze_after_step=None, #None
+        freeze_after_step=None,
         bp_batch_size=bp_batch_size,
+        freeze_layers=freeze_layers,
     )
 
     metalearning_model.train()
 
 
-def main_jax_runner(bp_batch_size: int = 200, episodes: int = 20):
+def main_jax_runner(bp_batch_size: int = 200, episodes: int = 20, freeze_layers=(2, 3, 4)):
     code_root = Path(__file__).resolve().parents[1]
     repo_root = code_root.parent
     model_path = repo_root / "results_4"
@@ -810,4 +812,5 @@ def main_jax_runner(bp_batch_size: int = 200, episodes: int = 20):
         bp_batch_size=bp_batch_size,
         epochs=episodes,
         modelPath=str(model_path),
+        freeze_layers=freeze_layers,
     )

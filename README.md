@@ -23,9 +23,22 @@ new runs save the actual sample indices alongside the updates.
 python code/main.py --method adam --learning-rate 0.001 --episodes 20 --batch-size 1
 ```
 
-This trains all five forward layers using cross-entropy and Adam, without
+This trains the selected forward layers using cross-entropy and Adam, without
 chemicals or a complex-synapse checkpoint. Added Adam code is marked in
 `code/metalearners/jax_adam_runner.py` and `code/main.py`.
+By default, all five layers train. Pass one-based layer numbers to
+`--freeze-layers` to freeze any subset for either method. For example, to train
+layers 1 and 5 while freezing layers 2, 3, and 4:
+
+```powershell
+python code/main.py --method adam --freeze-layers 2 3 4
+```
+
+The same selection works for DSEF:
+
+```powershell
+python code/main.py --method dsef --freeze-layers 2 3 4
+```
 Each episode samples five classes with 70 training and 20 query images per
 class, retaining the existing 47 output labels. Weights and Adam state restart
 each episode: these are independent tasks, not cumulative epochs.
