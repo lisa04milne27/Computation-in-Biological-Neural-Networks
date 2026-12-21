@@ -311,7 +311,8 @@ class JaxMetaLearnerRNN:
     def inner_loop_per_image_no_update(self, carry, input):
         hidden_state, rnn = carry
         x = input
-        y, hidden_state, _, _ = rnn(x, hidden_state, None)
+        model_output = rnn(x, hidden_state, None)
+        y, hidden_state = model_output[:2]
         return (hidden_state, rnn), y
 
     def full_inner_loop_no_update(self, input) -> jnp.ndarray:
