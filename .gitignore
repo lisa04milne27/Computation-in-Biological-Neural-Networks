@@ -8,7 +8,3 @@ data/*
 .mypy_cache/
 
 ## Testing temp files
-results/testing
-
-results_4/
-results*/
