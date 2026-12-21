@@ -21,6 +21,9 @@ new runs save the actual sample indices alongside the updates.
 
 ```powershell
 python code/main.py --method adam --learning-rate 0.001 --episodes 20 --batch-size 1
+python code/main.py --method adam --alignment-reference stochastic --episodes 20
+python code/main.py --method adam --alignment-reference batch --bp-batch-size 200 --episodes 20
+python code/alignment_angle_adam.py
 ```
 
 This trains the selected forward layers using cross-entropy and Adam, without
@@ -46,10 +49,14 @@ The seed controls task selection, image order, and model initialization.
 Batch size 1 matches the existing per-image update protocol.
 
 Results go to `results_4/adam/70`: settings, query loss and accuracy, an accuracy
-plot, the final episode's `forward_model.eqx`, and actual Adam updates sampled
-every three optimizer steps in per-layer `.npz` arrays. These diagnostic files
-use a separate format from the existing alignment-angle script. Re-running
-overwrites the same result filenames.
+plot, the final episode's `forward_model.eqx`, actual Adam updates, and matching
+gradient-reference updates sampled every three optimizer steps in per-layer
+`.npz` arrays. `--alignment-reference stochastic` compares with the current
+training mini-batch gradient; `batch` compares with the mean gradient on the
+first `--bp-batch-size` training images, fixed within each episode. Both
+gradients are evaluated at the pre-update weights. `code/alignment_angle_adam.py`
+creates per-layer cosine histograms from the saved arrays. Re-running overwrites
+the same result filenames.
 
 Use `python code/main.py --method dsef` for complex synapses. With no arguments,
 `main.py` runs DSEF.

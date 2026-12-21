@@ -169,8 +169,9 @@ class JaxMetaLearnerRNN:
         freeze_after_step: int= None, #Optional[int] = None,
         #freeze_after_step: int=0,
         bp_batch_size: int = 200,
+        alignment_reference: str = "batch",
         random_first_4layer_weights: bool = False,
-        freeze_layers=(2,3,4),
+        freeze_layers=(),
     ):
         self.jaxMetaLearnerOptions = jaxMetaLearnerOptions
         self.freeze_after_step = freeze_after_step
@@ -182,7 +183,10 @@ class JaxMetaLearnerRNN:
         self.random_first_4layer_weights = random_first_4layer_weights
         if bp_batch_size <= 0:
             raise ValueError("bp_batch_size must be positive")
+        if alignment_reference not in ("stochastic", "batch"):
+            raise ValueError("alignment_reference must be 'stochastic' or 'batch'")
         self.bp_batch_size = bp_batch_size
+        self.alignment_reference = alignment_reference
         key1, key2 = jax.random.split(key)
         self.key1 = key1
         self.key2 = key2
@@ -239,6 +243,7 @@ class JaxMetaLearnerRNN:
                 f.writelines(str(self.jaxMetaLearnerOptions))
                 f.writelines(str(modelOptions))
                 f.write(f"\nbp_batch_size: {self.bp_batch_size}\n")
+                f.write(f"alignment_reference: {self.alignment_reference}\n")
                 f.write("bp_reference: first training images, gradient at current pre-update weights\n")
                 f.write(f"freeze_after_step: {self.freeze_after_step}\n")
                 f.write(f"freeze_layers: {list(self.freeze_layers)}\n")
@@ -362,8 +367,12 @@ class JaxMetaLearnerRNN:
         )
         sampled_bp_weight_changes = jax.lax.cond(
             is_sample_step,
-            lambda: compute_av_bp_delta_w(
-                rnn, x_ref_batch, y_ref_batch, learning_rate=self.bp_learning_rate
+            lambda: (
+                compute_bp_delta_w(rnn, x, labels, learning_rate=self.bp_learning_rate)
+                if self.alignment_reference == "stochastic"
+                else compute_av_bp_delta_w(
+                    rnn, x_ref_batch, y_ref_batch, learning_rate=self.bp_learning_rate
+                )
             ),
             lambda: tuple(jnp.zeros_like(parameter.weight.T) for parameter in parameters),
         )
@@ -715,7 +724,7 @@ class JaxMetaLearnerRNN:
         plt.close(fig)
 
 
-def jax_runner(index: int, result_subdirectory: str, modelPath: str, bp_batch_size: int = 200, epochs: int = 20, freeze_layers=(2, 3, 4)):
+def jax_runner(index: int, result_subdirectory: str, modelPath: str, bp_batch_size: int = 200, epochs: int = 20, freeze_layers=(2, 3, 4), alignment_reference: str = "batch"):
     key = jax.random.PRNGKey(42)
 
     # -- load data
@@ -790,13 +799,14 @@ def jax_runner(index: int, result_subdirectory: str, modelPath: str, bp_batch_si
         weight_sample_blocksize=3,
         freeze_after_step=None,
         bp_batch_size=bp_batch_size,
+        alignment_reference=alignment_reference,
         freeze_layers=freeze_layers,
     )
 
     metalearning_model.train()
 
 
-def main_jax_runner(bp_batch_size: int = 200, episodes: int = 20, freeze_layers=(2, 3, 4)):
+def main_jax_runner(bp_batch_size: int = 200, episodes: int = 20, freeze_layers=(), alignment_reference: str = "batch"):
     code_root = Path(__file__).resolve().parents[1]
     repo_root = code_root.parent
     model_path = repo_root / "results_4"
@@ -808,9 +818,10 @@ def main_jax_runner(bp_batch_size: int = 200, episodes: int = 20, freeze_layers=
         raise FileNotFoundError(f"EMNIST dataset directory is missing or empty: {dataset_path}")
     jax_runner(
         index=0,
-        result_subdirectory=f"inner_loop_batch{bp_batch_size}",
+        result_subdirectory=f"inner_loop_{alignment_reference}_batch{bp_batch_size}",
         bp_batch_size=bp_batch_size,
         epochs=episodes,
         modelPath=str(model_path),
         freeze_layers=freeze_layers,
+        alignment_reference=alignment_reference,
     )

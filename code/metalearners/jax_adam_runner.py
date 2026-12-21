@@ -56,12 +56,15 @@ def with_forward_layers(model, layers):
     )
 
 
-def run_adam(learning_rate=0.001, episodes=20, batch_size=1, seed=42, freeze_layers=()):
+def run_adam(learning_rate=0.001, episodes=20, batch_size=1, seed=42, freeze_layers=(),
+             alignment_reference="stochastic", bp_batch_size=200):
     """ADDED: episodic Adam baseline; no chemicals or meta-checkpoint required."""
     if not np.isfinite(learning_rate) or learning_rate <= 0:
         raise ValueError("learning_rate must be finite and positive")
-    if episodes <= 0 or batch_size <= 0:
+    if episodes <= 0 or batch_size <= 0 or bp_batch_size <= 0:
         raise ValueError("episodes and batch_size must be positive")
+    if alignment_reference not in ("stochastic", "batch"):
+        raise ValueError("alignment_reference must be 'stochastic' or 'batch'")
     freeze_layers = tuple(sorted(set(freeze_layers)))
     if any(layer < 1 or layer > 5 for layer in freeze_layers):
         raise ValueError("freeze_layers must contain layer numbers from 1 to 5")
@@ -76,7 +79,8 @@ def run_adam(learning_rate=0.001, episodes=20, batch_size=1, seed=42, freeze_lay
                     batch_size=batch_size, seed=seed, classes_per_episode=5,
                     training_per_class=30, query_per_class=20, output_size=47,
                     reset_each_episode=True, weight_sample_blocksize=3,
-                    freeze_layers=list(freeze_layers))
+                    freeze_layers=list(freeze_layers), alignment_reference=alignment_reference,
+                    bp_batch_size=bp_batch_size)
     (result_dir / "arguments.json").write_text(json.dumps(settings, indent=2))
     optimizer = optax.adam(learning_rate)
     train_step = make_train_step(optimizer)
@@ -96,8 +100,21 @@ def run_adam(learning_rate=0.001, episodes=20, batch_size=1, seed=42, freeze_lay
             # ADDED: save actual Adam updates, in (input, output) orientation.
             # These are Adam steps, not the hypothetical SGD diagnostic in DSEF.
             history = [[] for _ in layers]
+            reference_history = [[] for _ in layers]
+            # Fixed reference batch, as in DSEF; each reference gradient is
+            # recomputed at the current pre-update weights.
+            if alignment_reference == "batch" and len(x) < bp_batch_size:
+                raise ValueError("Episode has fewer images than bp_batch_size")
             for step, start in enumerate(range(0, len(x), batch_size)):
                 old_layers = layers
+                if step % 3 == 0:
+                    ref_start = start
+                    if alignment_reference == "batch":
+                        ref_x, ref_y = x[:bp_batch_size], y[:bp_batch_size]
+                    else:
+                        ref_x, ref_y = x[ref_start:ref_start + batch_size], y[ref_start:ref_start + batch_size]
+                    _, ref_grads = eqx.filter_value_and_grad(loss_fn)(old_layers, ref_x, ref_y)
+                    reference_history_item = tuple(-g.weight.T for g in ref_grads)
                 layers, state, _ = train_step(
                     layers, state, x[start:start + batch_size], y[start:start + batch_size]
                 )
@@ -105,11 +122,16 @@ def run_adam(learning_rate=0.001, episodes=20, batch_size=1, seed=42, freeze_lay
                 layers = tuple(new if is_trainable else old
                                for old, new, is_trainable in zip(old_layers, layers, trainable))
                 if step % 3 == 0:
-                    for values, old, new in zip(history, old_layers, layers):
+                    for values, refs, old, new, ref in zip(history, reference_history, old_layers, layers, reference_history_item):
                         values.append(np.asarray((new.weight - old.weight).T))
+                        refs.append(np.asarray(ref))
             np.savez_compressed(
                 result_dir / f"adam_weight_changes_episode_{episode:04d}.npz",
                 **{f"layer_{i + 1}": np.stack(values) for i, values in enumerate(history)},
+            )
+            np.savez_compressed(
+                result_dir / f"adam_reference_changes_episode_{episode:04d}.npz",
+                **{f"layer_{i + 1}": np.stack(values) for i, values in enumerate(reference_history)},
             )
             logits = predict(layers, x_query)
             query_loss = float(loss_fn(layers, x_query, y_query))
