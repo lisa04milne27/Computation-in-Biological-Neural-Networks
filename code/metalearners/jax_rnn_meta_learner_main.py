@@ -241,8 +241,10 @@ class JaxMetaLearnerRNN:
         if self.jaxMetaLearnerOptions.dataset_name != "ADDBERNOULLI":
             labels = jax.nn.one_hot(labels, num_classes=self.jaxMetaLearnerOptions.output_size)
 
-        # Keep the 4-element return signature of JAXFeedforwardNN / JAXChemicalRNN
-        y, hidden_state, activations_arr, errors_arr = rnn(x, hidden_state, labels)
+        # The feedforward model also returns DSEF diagnostics; this inner loop
+        # only needs predictions, state, activations, and local errors.
+        model_output = rnn(x, hidden_state, labels)
+        y, hidden_state, activations_arr, errors_arr = model_output[:4]
 
         def update_layer(w, p, act, err):
             return metaOptimizer(w, p, act, err)
